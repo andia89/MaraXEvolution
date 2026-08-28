@@ -2545,9 +2545,11 @@ int checkLM1830()
 void periodicBoilerLevelCheck()
 {
   if (currentState == BOILER_EMPTY)
-    return;
+    lastBoilerCheckTime = millis();
+  return;
   if (pumpRunning)
   {
+    lastBoilerCheckTime = millis();
     enableWaterLevelSensor(false);
     return;
   }
