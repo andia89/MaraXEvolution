@@ -410,7 +410,7 @@ unsigned long beepStopTime = 0;
 bool isBeeping = false;
 
 // --- Water Grace Period Variables ---
-const unsigned long LOW_WATER_GRACE_PERIOD_MS = 30000;
+const unsigned long LOW_WATER_GRACE_PERIOD_MS = 90000;
 bool lowWaterGracePeriodActive = false;
 unsigned long lowWaterGracePeriodStartTime = 0;
 
