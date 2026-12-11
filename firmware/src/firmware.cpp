@@ -4150,27 +4150,39 @@ void publishSettings()
 
 void startNetworkServices()
 {
+  static bool servicesInitialized = false;
+  if (!servicesInitialized)
+  {
 #ifdef HAS_SCREEN
-  printlnToAll("Initializing ESP-NOW...");
-  if (esp_now_init() != ESP_OK)
-  {
-    printlnToAll("Error initializing ESP-NOW");
-    return;
-  }
-  esp_wifi_set_ps(WIFI_PS_NONE);
-  esp_now_register_recv_cb(OnDataRecv);
-  esp_now_register_send_cb(OnDataSent);
+    printlnToAll("Initializing ESP-NOW...");
+    if (esp_now_init() != ESP_OK)
+    {
+      printlnToAll("Error initializing ESP-NOW");
+      return;
+    }
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_now_register_recv_cb(OnDataRecv);
+    esp_now_register_send_cb(OnDataSent);
 #endif
-  mqttClient.onConnect(onMqttConnect);
-  mqttClient.onDisconnect(onMqttDisconnect);
-  mqttClient.onMessage(onMqttMessage);
+    mqttClient.onConnect(onMqttConnect);
+    mqttClient.onDisconnect(onMqttDisconnect);
+    mqttClient.onMessage(onMqttMessage);
 
-  mqttClient.setServer(mqtt_server, mqtt_port);
-  if (strcmp(mqtt_user, "") != 0)
-  {
-    mqttClient.setCredentials(mqtt_user, mqtt_password);
+    mqttClient.setServer(mqtt_server, mqtt_port);
+    if (strcmp(mqtt_user, "") != 0)
+    {
+      mqttClient.setCredentials(mqtt_user, mqtt_password);
+    }
+    mqttClient.setClientId(mqtt_client_id);
+
+    ArduinoOTA.setHostname(ota_hostname);
+    ArduinoOTA.setPassword(ota_password);
+    ArduinoOTA.begin();
+    printlnToAll("OTA Ready");
+
+    servicesInitialized = true;
   }
-  mqttClient.setClientId(mqtt_client_id);
+
   if (strcmp(mqtt_server, "") != 0)
   {
     printlnToAll("Connecting to MQTT broker...");
@@ -4180,11 +4192,6 @@ void startNetworkServices()
   {
     printlnToAll("MQTT server not set. Skipping initial connection.");
   }
-
-  ArduinoOTA.setHostname(ota_hostname);
-  ArduinoOTA.setPassword(ota_password);
-  ArduinoOTA.begin();
-  printlnToAll("OTA Ready");
 }
 
 void publishState()
@@ -4749,20 +4756,41 @@ void setup()
   weightKalmanFilter.setProcessNoise(weightKalmanQ);
 #endif
 
+  WiFi.mode(WIFI_STA);
   wm.setConfigPortalBlocking(false);
   wm.setTimeout(0);
 
-  if (wm.autoConnect("MaraX-Setup"))
+  bool hasSavedWiFi = wm.getWiFiIsSaved();
+  if (hasSavedWiFi)
+  {
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    WiFi.begin();
+    unsigned long wifiStart = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - wifiStart < 10000)
+    {
+      delay(100);
+    }
+  }
+
+  if (WiFi.status() == WL_CONNECTED)
   {
     printToAll("Connected to WiFi: ");
     printlnToAll(WiFi.SSID());
     isOnline = true;
-    WiFi.mode(WIFI_AP_STA);
   }
   else
   {
-    printlnToAll("WiFi not connected. Running in offline mode (AP might be active in background).");
     isOnline = false;
+    if (!hasSavedWiFi || digitalRead(BREW_SWITCH) == LOW)
+    {
+      printlnToAll("WiFi not connected. Starting config portal.");
+      wm.startConfigPortal("MaraX-Setup");
+    }
+    else
+    {
+      printlnToAll("WiFi not connected. Running in offline mode.");
+    }
   }
 
   if (!isOnline)
@@ -4825,21 +4853,42 @@ void loop()
 
   wm.process();
 
-  if (WiFi.status() == WL_CONNECTED)
+  if (WiFi.status() == WL_CONNECTED && !wm.getConfigPortalActive())
   {
     if (!isOnline)
     {
       printlnToAll("WiFi Connected!");
+      WiFi.mode(WIFI_STA);
+      preferences.begin("espresso-app", true);
+      enableSteamBoost = preferences.getBool("steamBoost", true);
+      if (preferences.isKey("tempSetBrew"))
+      {
+        tempSetBrew = preferences.getFloat("tempSetBrew", 94.0);
+        updateCalculatedBoilerTemp();
+        ignoreTempSwitch = true;
+      }
+      if (preferences.isKey("brewMode"))
+      {
+        preferences.getString("brewMode", brewMode, sizeof(brewMode));
+        ignoreBrewSwitch = true;
+      }
+      preferences.end();
       isOnline = true;
       startNetworkServices();
     }
   }
-  else
+  else if (WiFi.status() != WL_CONNECTED)
   {
     if (isOnline)
     {
       printlnToAll("WiFi Lost!");
       isOnline = false;
+    }
+    static unsigned long lastWifiRetry = 0;
+    if (!wm.getConfigPortalActive() && (nowTime - lastWifiRetry >= 15000))
+    {
+      lastWifiRetry = nowTime;
+      WiFi.reconnect();
     }
   }
 
